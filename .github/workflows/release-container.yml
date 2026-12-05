@@ -81,8 +81,8 @@ env:
   # _SHA256 on the line after its _VERSION. apko-lock.yml pins the same
   # apko. release-go.yml and release-rust.yml pin the same Syft.
   # renovate: depName=chainguard-dev/apko
-  APKO_VERSION: "v1.5.0"
-  APKO_SHA256: 611cd21aad41dbef2a2698087ebfbb308ba6b0f171797e5571033fb6622ba708
+  APKO_VERSION: "v1.5.7"
+  APKO_SHA256: dcc9939ed8d7385483d93b1e2170e17cc7c591a45e6594cd53c79a5b4acf1b5d
   # renovate: depName=google/go-containerregistry
   CRANE_VERSION: "v0.22.1"
   CRANE_SHA256: 0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0
