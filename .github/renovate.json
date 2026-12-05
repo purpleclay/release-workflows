@@ -25,6 +25,15 @@
     },
     {
       "customType": "regex",
+      "description": "Update a pinned tool's _VERSION and the _SHA256 of its release asset together. The comment has no datasource, so the shared _VERSION manager in regexmatch.json, which would bump the version alone, does not match it.",
+      "managerFilePatterns": ["/^\\.github/workflows/.*\\.ya?ml$/"],
+      "matchStrings": [
+        "# renovate: depName=(?<depName>\\S+)\\s+\\w+_VERSION: \"(?<currentValue>v[0-9.]+)\"\\s+\\w+_SHA256: (?<currentDigest>[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "github-release-attachments"
+    },
+    {
+      "customType": "regex",
       "description": "Update build runner labels in the plan job's jq strings, which the github-actions manager can't see, and in the supported-targets tables of the docs.",
       "managerFilePatterns": [
         "/^\\.github/workflows/release-(go|rust)\\.yml$/",

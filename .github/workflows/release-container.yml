@@ -76,17 +76,17 @@ permissions: {}
 env:
   # Tool pins. A bump changes release security for every caller, so review
   # it like code. None of these projects attests its release assets, so each
-  # pin carries a SHA-256: a Renovate bump fails closed until the checksum in
-  # the same PR is updated from the release's checksums.txt. apko-lock.yml
-  # pins the same apko, so update its checksum in the same PR. release-go.yml
-  # and release-rust.yml pin the same Syft.
-  # renovate: datasource=github-releases depName=chainguard-dev/apko
+  # pin carries a SHA-256 of the release asset. Renovate bumps the version
+  # and the checksum together (see .github/renovate.json), so keep each
+  # _SHA256 on the line after its _VERSION. apko-lock.yml pins the same
+  # apko. release-go.yml and release-rust.yml pin the same Syft.
+  # renovate: depName=chainguard-dev/apko
   APKO_VERSION: "v1.5.0"
   APKO_SHA256: 611cd21aad41dbef2a2698087ebfbb308ba6b0f171797e5571033fb6622ba708
-  # renovate: datasource=github-releases depName=google/go-containerregistry
+  # renovate: depName=google/go-containerregistry
   CRANE_VERSION: "v0.22.1"
   CRANE_SHA256: 0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0
-  # renovate: datasource=github-releases depName=anchore/syft
+  # renovate: depName=anchore/syft
   SYFT_VERSION: "v1.57.2"
   SYFT_SHA256: ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b
 
