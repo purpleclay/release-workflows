@@ -75,16 +75,20 @@ permissions: {}
 
 env:
   # Tool pins. A bump changes release security for every caller, so review
-  # it like code. Neither project attests its release assets, so each pin
-  # carries a SHA-256: a Renovate bump fails closed until the checksum in the
-  # same PR is updated from the release's checksums.txt. apko-lock.yml pins
-  # the same apko, so update its checksum in the same PR.
+  # it like code. None of these projects attests its release assets, so each
+  # pin carries a SHA-256: a Renovate bump fails closed until the checksum in
+  # the same PR is updated from the release's checksums.txt. apko-lock.yml
+  # pins the same apko, so update its checksum in the same PR. release-go.yml
+  # and release-rust.yml pin the same Syft.
   # renovate: datasource=github-releases depName=chainguard-dev/apko
   APKO_VERSION: "v1.5.0"
-  APKO_SHA256: 80d3b39ada69f51c82fcd1e04719eda9d12d4333fd46d31d7d7c9c2d0cdcd0b9
+  APKO_SHA256: 611cd21aad41dbef2a2698087ebfbb308ba6b0f171797e5571033fb6622ba708
   # renovate: datasource=github-releases depName=google/go-containerregistry
   CRANE_VERSION: "v0.22.1"
   CRANE_SHA256: 0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0
+  # renovate: datasource=github-releases depName=anchore/syft
+  SYFT_VERSION: "v1.57.2"
+  SYFT_SHA256: ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b
 
 jobs:
   # Checks every input before anything is downloaded or built. The apko
@@ -285,9 +289,11 @@ jobs:
           cd "$RUNNER_TEMP"
           curl -fsSLo apko.tgz "https://github.com/chainguard-dev/apko/releases/download/${APKO_VERSION}/apko_${APKO_VERSION#v}_linux_amd64.tar.gz"
           curl -fsSLo crane.tgz "https://github.com/google/go-containerregistry/releases/download/${CRANE_VERSION}/go-containerregistry_Linux_x86_64.tar.gz"
-          printf '%s  apko.tgz\n%s  crane.tgz\n' "$APKO_SHA256" "$CRANE_SHA256" | sha256sum -c -
+          curl -fsSLo syft.tgz "https://github.com/anchore/syft/releases/download/${SYFT_VERSION}/syft_${SYFT_VERSION#v}_linux_amd64.tar.gz"
+          printf '%s  apko.tgz\n%s  crane.tgz\n%s  syft.tgz\n' "$APKO_SHA256" "$CRANE_SHA256" "$SYFT_SHA256" | sha256sum -c -
           tar -xzf apko.tgz --strip-components=1 -C bin "apko_${APKO_VERSION#v}_linux_amd64/apko"
           tar -xzf crane.tgz -C bin crane
+          tar -xzf syft.tgz -C bin syft
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
       # Every archive must verify against the workflow that released it
@@ -398,6 +404,25 @@ jobs:
           echo "digest=${digest}" >> "$GITHUB_OUTPUT"
           crane manifest --insecure "${local_ref}@${digest}" | jq .
 
+      # One SBOM per platform, read from the finished image: the Wolfi
+      # packages and the dependencies recorded in each binary. Scanning
+      # doesn't change the layout, so the image digest stays the same.
+      - name: generate_sboms
+        env:
+          PLAN: ${{ needs.plan.outputs.plan }}
+          SYFT_CHECK_FOR_APP_UPDATE: "false"
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/sbom"
+          while read -r p; do
+            syft scan "oci-dir:${RUNNER_TEMP}/layout" -q \
+              --platform "$(jq -r .platform <<<"$p")" \
+              --source-name "$(jq -r .image <<<"$PLAN")" \
+              --source-version "$(jq -r .tag <<<"$PLAN")" \
+              -o "spdx-json=${RUNNER_TEMP}/sbom/$(jq -r .go <<<"$p").spdx.json"
+          done < <(jq -c '.platforms[]' <<<"$PLAN")
+          tar -C "$RUNNER_TEMP" -rf "$RUNNER_TEMP/image.tar" sbom
+
       - name: upload_image
         id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -500,8 +525,30 @@ jobs:
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
 
-      # Runs the documented verify command, from both the attestation API and
-      # the registry, before the run reports success.
+      # A step per platform, as a uses step can't loop. The subject is the
+      # index, which is what a tag resolves to, and an attestation pushed to
+      # the registry can only have one subject.
+      - name: attest_sbom (linux/amd64)
+        if: ${{ contains(fromJSON(needs.plan.outputs.plan).platforms.*.go, 'linux-amd64') }}
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.push.outputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          sbom-path: ${{ runner.temp }}/sbom/linux-amd64.spdx.json
+          push-to-registry: true
+
+      - name: attest_sbom (linux/arm64)
+        if: ${{ contains(fromJSON(needs.plan.outputs.plan).platforms.*.go, 'linux-arm64') }}
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.push.outputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          sbom-path: ${{ runner.temp }}/sbom/linux-arm64.spdx.json
+          push-to-registry: true
+
+      # Runs the documented verify commands, from both the attestation API
+      # and the registry, before the run reports success. Every platform must
+      # have its own verified SBOM.
       - name: verify_attestation
         env:
           GH_TOKEN: ${{ github.token }}
@@ -510,13 +557,28 @@ jobs:
           SIGNER_DIGEST: ${{ job.workflow_sha }}
         run: |
           set -euo pipefail
+          want=$(crane manifest "${SUBJECT#oci://}" | jq -c '[.manifests[].digest | ltrimstr("sha256:")]')
           for source in api registry; do
-            extra=()
-            [ "$source" = registry ] && extra=(--bundle-from-oci)
-            gh attestation verify "$SUBJECT" "${extra[@]}" \
-              --repo "$GITHUB_REPOSITORY" \
-              --signer-workflow "$SIGNER_WORKFLOW" \
-              --signer-digest "$SIGNER_DIGEST" \
-              --source-ref "$GITHUB_REF" \
-              --deny-self-hosted-runners
+            verify=(gh attestation verify "$SUBJECT"
+              --repo "$GITHUB_REPOSITORY"
+              --signer-workflow "$SIGNER_WORKFLOW"
+              --signer-digest "$SIGNER_DIGEST"
+              --source-ref "$GITHUB_REF"
+              --deny-self-hosted-runners)
+            if [ "$source" = registry ]; then verify+=(--bundle-from-oci); fi
+            "${verify[@]}"
+            # The API matches a predicate type by prefix, but the registry
+            # lookup needs the exact type, and Syft writes SPDX 2.3.
+            sbom_type=https://spdx.dev/Document
+            if [ "$source" = registry ]; then sbom_type+=/v2.3; fi
+            # Each SBOM names the platform manifest it describes. Match on
+            # that, because a re-run leaves duplicates that a count would accept.
+            missing=$("${verify[@]}" --predicate-type "$sbom_type" --format json | jq -r --argjson want "$want" '
+              $want - [.[].verificationResult.statement.predicate.packages[]
+                | select(.primaryPackagePurpose == "CONTAINER") | .checksums[].checksumValue]
+              | join(" ")')
+            if [ -n "$missing" ]; then
+              echo "::error::no verified SBOM attestation from the ${source} for platform manifests: ${missing}"
+              exit 1
+            fi
           done
