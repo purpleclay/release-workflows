@@ -16,8 +16,8 @@ env:
   # apko that later reads it. Renovate bumps the version and the checksum in
   # both files in one PR.
   # renovate: depName=chainguard-dev/apko
-  APKO_VERSION: "v1.5.7"
-  APKO_SHA256: dcc9939ed8d7385483d93b1e2170e17cc7c591a45e6594cd53c79a5b4acf1b5d
+  APKO_VERSION: "v1.5.15"
+  APKO_SHA256: 4322b8a68b32ca15473ab56cb922a72c332d828be838c74bdfebc0b17e8f7d34
   BRANCH: apko-lock
 
 jobs:
